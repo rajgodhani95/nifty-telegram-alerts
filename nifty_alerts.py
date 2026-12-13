@@ -7,6 +7,7 @@ import yfinance as yf
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 IS_MANUAL_TEST = os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch"
+SEND_SAMPLE = os.getenv("SEND_SAMPLE", "").lower() == "true"
 
 IST = timezone(timedelta(hours=5, minutes=30))
 SYMBOLS = {
@@ -47,13 +48,13 @@ def get_atm_strike(price: float, step: int) -> int:
     return int(round(price / step) * step)
 
 
-def check_symbol(name: str, cfg: dict) -> tuple[list[str], str]:
+def check_symbol(name: str, cfg: dict) -> tuple[list[str], str, dict]:
     ticker = cfg["ticker"]
     step = cfg["step"]
 
     df = yf.download(ticker, period="5d", interval="15m", progress=False, auto_adjust=False)
     if df.empty or len(df) < 20:
-        return [], f"{name}: Data unavailable"
+        return [], f"{name}: Data unavailable", {}
 
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.get_level_values(0)
@@ -80,7 +81,7 @@ def check_symbol(name: str, cfg: dict) -> tuple[list[str], str]:
 
     alerts = []
     high, low, close = float(curr["High"]), float(curr["Low"]), float(curr["Close"])
-    bar_size = high - low
+    bar_size = max(high - low, 10.0)
     atm_strike = get_atm_strike(close, step)
 
     # 1. Bullish Alert Bar (RSI crosses above 60) -> Watch ATM CE
@@ -122,17 +123,50 @@ def check_symbol(name: str, cfg: dict) -> tuple[list[str], str]:
         )
 
     summary = f"{name}: {close:.2f} | ATM {atm_strike} | RSI {curr['RSI']:.1f} | 8 SMA {curr['SMA8']:.2f}"
-    return alerts, summary
+    snap = {"high": high, "low": low, "close": close, "bar_size": bar_size, "atm": atm_strike, "time": time_str}
+    return alerts, summary, snap
 
 
 def main() -> None:
     all_alerts = []
     summaries = []
+    snaps = {}
 
     for name, cfg in SYMBOLS.items():
-        alerts, summary = check_symbol(name, cfg)
+        alerts, summary, snap = check_symbol(name, cfg)
         all_alerts.extend(alerts)
         summaries.append(summary)
+        if snap:
+            snaps[name] = snap
+
+    if SEND_SAMPLE:
+        sample_parts = ["🧪 <b>SAMPLE ALERTS (Preview Only — Not a Live Trade Signal)</b>"]
+        if "NIFTY" in snaps:
+            s = snaps["NIFTY"]
+            t1, t2, t3 = s["high"] + s["bar_size"], s["high"] + 2 * s["bar_size"], s["high"] + 3 * s["bar_size"]
+            sample_parts.append(
+                f"🟢 <b>NIFTY 15m BULLISH (RSI > 60)</b>\n"
+                f"📌 <b>ATM Call to Open: NIFTY {s['atm']} CE</b>\n"
+                f"Time: {s['time']} | Zone 1 (9:15-11:30 - Best)\n"
+                f"Spot: {s['close']:.2f} | RSI: 62.4\n"
+                f"Index Buy Above: <b>{s['high']:.2f}</b> | SL: <b>{s['low']:.2f}</b>\n"
+                f"Index Targets: T1 {t1:.2f} | T2 {t2:.2f} | T3 {t3:.2f}\n"
+                f"<i>Open NIFTY {s['atm']} CE (15m) on Kite & enter above option Alert Bar High if option RSI > 60.</i>"
+            )
+        if "BANKNIFTY" in snaps:
+            s = snaps["BANKNIFTY"]
+            t1, t2, t3 = s["low"] - s["bar_size"], s["low"] - 2 * s["bar_size"], s["low"] - 3 * s["bar_size"]
+            sample_parts.append(
+                f"🔴 <b>BANKNIFTY 15m BEARISH (RSI < 40)</b>\n"
+                f"📌 <b>ATM Put to Open: BANKNIFTY {s['atm']} PE</b>\n"
+                f"Time: {s['time']} | Zone 1 (9:15-11:30 - Best)\n"
+                f"Spot: {s['close']:.2f} | RSI: 38.2\n"
+                f"Index Below: <b>{s['low']:.2f}</b> | SL: <b>{s['high']:.2f}</b>\n"
+                f"Index Targets: T1 {t1:.2f} | T2 {t2:.2f} | T3 {t3:.2f}\n"
+                f"<i>Open BANKNIFTY {s['atm']} PE (15m) on Kite & enter above option Alert Bar High if option RSI > 60.</i>"
+            )
+        send_telegram("\n\n".join(sample_parts))
+        return
 
     if all_alerts:
         send_telegram("\n\n".join(all_alerts))
