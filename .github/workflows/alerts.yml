@@ -7,6 +7,12 @@ on:
     # Mon-Fri 3:31 PM IST (10:01 UTC)
     - cron: "1 10 * * 1-5"
   workflow_dispatch:
+    inputs:
+      send_sample:
+        description: "Send a sample alert message to Telegram"
+        required: false
+        default: false
+        type: boolean
 
 jobs:
   check-alerts:
@@ -21,4 +27,5 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SEND_SAMPLE: ${{ inputs.send_sample }}
         run: python nifty_alerts.py
