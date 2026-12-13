@@ -18,11 +18,13 @@ SYMBOLS = {
 
 def send_telegram(text: str) -> None:
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
-    requests.post(
+    resp = requests.post(
         url,
         json={"chat_id": CHAT_ID, "text": text, "parse_mode": "HTML"},
         timeout=15,
-    ).raise_for_status()
+    )
+    if not resp.ok:
+        raise RuntimeError(f"Telegram API error {resp.status_code}: {resp.text}")
 
 
 def calc_rsi(close: pd.Series, length: int = 14) -> pd.Series:
@@ -90,13 +92,13 @@ def check_symbol(name: str, cfg: dict) -> tuple[list[str], str, dict]:
         t2 = high + 2 * bar_size
         t3 = high + 3 * bar_size
         alerts.append(
-            f"🟢 <b>{name} 15m BULLISH (RSI > 60)</b>\n"
+            f"🟢 <b>{name} 15m BULLISH (RSI &gt; 60)</b>\n"
             f"📌 <b>ATM Call to Open: {name} {atm_strike} CE</b>\n"
             f"Time: {time_str} | {zone}\n"
             f"Spot: {close:.2f} | RSI: {curr['RSI']:.1f}\n"
             f"Index Buy Above: <b>{high:.2f}</b> | SL: <b>{low:.2f}</b>\n"
             f"Index Targets: T1 {t1:.2f} | T2 {t2:.2f} | T3 {t3:.2f}\n"
-            f"<i>Open {name} {atm_strike} CE (15m) on Kite & enter above option Alert Bar High if option RSI > 60.</i>"
+            f"<i>Open {name} {atm_strike} CE (15m) on Kite &amp; enter above option Alert Bar High if option RSI &gt; 60.</i>"
         )
 
     # 2. Bearish Signal (RSI crosses below 40) -> Watch ATM PE
@@ -105,13 +107,13 @@ def check_symbol(name: str, cfg: dict) -> tuple[list[str], str, dict]:
         t2 = low - 2 * bar_size
         t3 = low - 3 * bar_size
         alerts.append(
-            f"🔴 <b>{name} 15m BEARISH (RSI < 40)</b>\n"
+            f"🔴 <b>{name} 15m BEARISH (RSI &lt; 40)</b>\n"
             f"📌 <b>ATM Put to Open: {name} {atm_strike} PE</b>\n"
             f"Time: {time_str} | {zone}\n"
             f"Spot: {close:.2f} | RSI: {curr['RSI']:.1f}\n"
             f"Index Below: <b>{low:.2f}</b> | SL: <b>{high:.2f}</b>\n"
             f"Index Targets: T1 {t1:.2f} | T2 {t2:.2f} | T3 {t3:.2f}\n"
-            f"<i>Open {name} {atm_strike} PE (15m) on Kite & enter above option Alert Bar High if option RSI > 60.</i>"
+            f"<i>Open {name} {atm_strike} PE (15m) on Kite &amp; enter above option Alert Bar High if option RSI &gt; 60.</i>"
         )
 
     # 3. 8 SMA Trailing Exit
@@ -145,25 +147,25 @@ def main() -> None:
             s = snaps["NIFTY"]
             t1, t2, t3 = s["high"] + s["bar_size"], s["high"] + 2 * s["bar_size"], s["high"] + 3 * s["bar_size"]
             sample_parts.append(
-                f"🟢 <b>NIFTY 15m BULLISH (RSI > 60)</b>\n"
+                f"🟢 <b>NIFTY 15m BULLISH (RSI &gt; 60)</b>\n"
                 f"📌 <b>ATM Call to Open: NIFTY {s['atm']} CE</b>\n"
                 f"Time: {s['time']} | Zone 1 (9:15-11:30 - Best)\n"
                 f"Spot: {s['close']:.2f} | RSI: 62.4\n"
                 f"Index Buy Above: <b>{s['high']:.2f}</b> | SL: <b>{s['low']:.2f}</b>\n"
                 f"Index Targets: T1 {t1:.2f} | T2 {t2:.2f} | T3 {t3:.2f}\n"
-                f"<i>Open NIFTY {s['atm']} CE (15m) on Kite & enter above option Alert Bar High if option RSI > 60.</i>"
+                f"<i>Open NIFTY {s['atm']} CE (15m) on Kite &amp; enter above option Alert Bar High if option RSI &gt; 60.</i>"
             )
         if "BANKNIFTY" in snaps:
             s = snaps["BANKNIFTY"]
             t1, t2, t3 = s["low"] - s["bar_size"], s["low"] - 2 * s["bar_size"], s["low"] - 3 * s["bar_size"]
             sample_parts.append(
-                f"🔴 <b>BANKNIFTY 15m BEARISH (RSI < 40)</b>\n"
+                f"🔴 <b>BANKNIFTY 15m BEARISH (RSI &lt; 40)</b>\n"
                 f"📌 <b>ATM Put to Open: BANKNIFTY {s['atm']} PE</b>\n"
                 f"Time: {s['time']} | Zone 1 (9:15-11:30 - Best)\n"
                 f"Spot: {s['close']:.2f} | RSI: 38.2\n"
                 f"Index Below: <b>{s['low']:.2f}</b> | SL: <b>{s['high']:.2f}</b>\n"
                 f"Index Targets: T1 {t1:.2f} | T2 {t2:.2f} | T3 {t3:.2f}\n"
-                f"<i>Open BANKNIFTY {s['atm']} PE (15m) on Kite & enter above option Alert Bar High if option RSI > 60.</i>"
+                f"<i>Open BANKNIFTY {s['atm']} PE (15m) on Kite &amp; enter above option Alert Bar High if option RSI &gt; 60.</i>"
             )
         send_telegram("\n\n".join(sample_parts))
         return
@@ -172,7 +174,7 @@ def main() -> None:
         send_telegram("\n\n".join(all_alerts))
     elif IS_MANUAL_TEST:
         send_telegram(
-            "✅ <b>NIFTY & BANKNIFTY Alert Bot Updated!</b>\n"
+            "✅ <b>NIFTY &amp; BANKNIFTY Alert Bot Updated!</b>\n"
             "Now includes automatic ATM CE/PE strike suggestions.\n\n"
             + "\n".join(summaries)
         )
