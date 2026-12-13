@@ -10,8 +10,8 @@ IS_MANUAL_TEST = os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch"
 
 IST = timezone(timedelta(hours=5, minutes=30))
 SYMBOLS = {
-    "NIFTY": "^NSEI",
-    "BANKNIFTY": "^NSEBANK",
+    "NIFTY": {"ticker": "^NSEI", "step": 50},
+    "BANKNIFTY": {"ticker": "^NSEBANK", "step": 100},
 }
 
 
@@ -43,7 +43,14 @@ def get_zone(ts_ist: datetime) -> str:
     return "Zone 3 (1:30-3:30)"
 
 
-def check_symbol(name: str, ticker: str) -> tuple[list[str], str]:
+def get_atm_strike(price: float, step: int) -> int:
+    return int(round(price / step) * step)
+
+
+def check_symbol(name: str, cfg: dict) -> tuple[list[str], str]:
+    ticker = cfg["ticker"]
+    step = cfg["step"]
+
     df = yf.download(ticker, period="5d", interval="15m", progress=False, auto_adjust=False)
     if df.empty or len(df) < 20:
         return [], f"{name}: Data unavailable"
@@ -74,28 +81,36 @@ def check_symbol(name: str, ticker: str) -> tuple[list[str], str]:
     alerts = []
     high, low, close = float(curr["High"]), float(curr["Low"]), float(curr["Close"])
     bar_size = high - low
+    atm_strike = get_atm_strike(close, step)
 
-    # 1. Bullish Alert Bar (RSI crosses above 60)
+    # 1. Bullish Alert Bar (RSI crosses above 60) -> Watch ATM CE
     if prev["RSI"] <= 60 < curr["RSI"]:
         t1 = high + bar_size
         t2 = high + 2 * bar_size
         t3 = high + 3 * bar_size
         alerts.append(
-            f"🟢 <b>{name} 15m BULLISH ALERT (RSI > 60)</b>\n"
+            f"🟢 <b>{name} 15m BULLISH (RSI > 60)</b>\n"
+            f"📌 <b>ATM Call to Open: {name} {atm_strike} CE</b>\n"
             f"Time: {time_str} | {zone}\n"
-            f"RSI: {curr['RSI']:.1f}\n"
-            f"Buy Above: <b>{high:.2f}</b> | SL: <b>{low:.2f}</b>\n"
-            f"T1: {t1:.2f} | T2: {t2:.2f} | T3: {t3:.2f}\n"
-            f"<i>Check ATM CE 15m chart for RSI > 60 confirmation.</i>"
+            f"Spot: {close:.2f} | RSI: {curr['RSI']:.1f}\n"
+            f"Index Buy Above: <b>{high:.2f}</b> | SL: <b>{low:.2f}</b>\n"
+            f"Index Targets: T1 {t1:.2f} | T2 {t2:.2f} | T3 {t3:.2f}\n"
+            f"<i>Open {name} {atm_strike} CE (15m) on Kite & enter above option Alert Bar High if option RSI > 60.</i>"
         )
 
-    # 2. Bearish Signal (RSI crosses below 40)
+    # 2. Bearish Signal (RSI crosses below 40) -> Watch ATM PE
     if prev["RSI"] >= 40 > curr["RSI"]:
+        t1 = low - bar_size
+        t2 = low - 2 * bar_size
+        t3 = low - 3 * bar_size
         alerts.append(
-            f"🔴 <b>{name} 15m BEARISH SIGNAL (RSI < 40)</b>\n"
+            f"🔴 <b>{name} 15m BEARISH (RSI < 40)</b>\n"
+            f"📌 <b>ATM Put to Open: {name} {atm_strike} PE</b>\n"
             f"Time: {time_str} | {zone}\n"
-            f"RSI: {curr['RSI']:.1f} | Close: {close:.2f}\n"
-            f"<i>Check ATM PE 15m chart for RSI > 60 Alert Bar.</i>"
+            f"Spot: {close:.2f} | RSI: {curr['RSI']:.1f}\n"
+            f"Index Below: <b>{low:.2f}</b> | SL: <b>{high:.2f}</b>\n"
+            f"Index Targets: T1 {t1:.2f} | T2 {t2:.2f} | T3 {t3:.2f}\n"
+            f"<i>Open {name} {atm_strike} PE (15m) on Kite & enter above option Alert Bar High if option RSI > 60.</i>"
         )
 
     # 3. 8 SMA Trailing Exit
@@ -103,10 +118,10 @@ def check_symbol(name: str, ticker: str) -> tuple[list[str], str]:
         alerts.append(
             f"⚠️ <b>{name} 15m EXIT SIGNAL (Below 8 SMA)</b>\n"
             f"Time: {time_str}\n"
-            f"Close: {close:.2f} | 8 SMA: {curr['SMA8']:.2f}"
+            f"Spot: {close:.2f} | 8 SMA: {curr['SMA8']:.2f} | ATM: {atm_strike}"
         )
 
-    summary = f"{name}: Close {close:.2f} | RSI {curr['RSI']:.1f} | 8 SMA {curr['SMA8']:.2f}"
+    summary = f"{name}: {close:.2f} | ATM {atm_strike} | RSI {curr['RSI']:.1f} | 8 SMA {curr['SMA8']:.2f}"
     return alerts, summary
 
 
@@ -114,8 +129,8 @@ def main() -> None:
     all_alerts = []
     summaries = []
 
-    for name, ticker in SYMBOLS.items():
-        alerts, summary = check_symbol(name, ticker)
+    for name, cfg in SYMBOLS.items():
+        alerts, summary = check_symbol(name, cfg)
         all_alerts.extend(alerts)
         summaries.append(summary)
 
@@ -123,8 +138,8 @@ def main() -> None:
         send_telegram("\n\n".join(all_alerts))
     elif IS_MANUAL_TEST:
         send_telegram(
-            "✅ <b>NIFTY & BANKNIFTY Alert Bot is Live!</b>\n"
-            "No new 15m crossover on the latest closed candle.\n\n"
+            "✅ <b>NIFTY & BANKNIFTY Alert Bot Updated!</b>\n"
+            "Now includes automatic ATM CE/PE strike suggestions.\n\n"
             + "\n".join(summaries)
         )
 
