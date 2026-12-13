@@ -1,0 +1,24 @@
+name: NIFTY & BANKNIFTY 15m Alerts
+
+on:
+  schedule:
+    # Mon-Fri 9:31 AM to 3:16 PM IST (04:01 to 09:46 UTC)
+    - cron: "1,16,31,46 4-9 * * 1-5"
+    # Mon-Fri 3:31 PM IST (10:01 UTC)
+    - cron: "1 10 * * 1-5"
+  workflow_dispatch:
+
+jobs:
+  check-alerts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install yfinance pandas requests
+      - name: Run 15m RSI 60/40 & 8 SMA Check
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python nifty_alerts.py
