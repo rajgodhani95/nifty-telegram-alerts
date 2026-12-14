@@ -134,14 +134,6 @@ def check_symbol(name: str, cfg: dict, today_only: bool = False) -> tuple[list[s
             f"<i>Open {name} {atm_strike} PE (15m) on Kite &amp; enter above option Alert Bar High if option RSI &gt; 60.</i>"
         )
 
-    # 3. 8 SMA Trailing Exit
-    if prev["Close"] >= prev["SMA8"] and curr["Close"] < curr["SMA8"]:
-        alerts.append(
-            f"⚠️ <b>{name} 15m EXIT SIGNAL (Below 8 SMA)</b>\n"
-            f"Time: {time_str}\n"
-            f"Spot: {close:.2f} | 8 SMA: {curr['SMA8']:.2f} | ATM: {atm_strike}"
-        )
-
     return alerts, summary, snap
 
 
