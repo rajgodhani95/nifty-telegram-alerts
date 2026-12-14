@@ -2,10 +2,10 @@ name: NIFTY & BANKNIFTY 15m Alerts
 
 on:
   schedule:
-    # Mon-Fri 9:31 AM to 3:16 PM IST (04:01 to 09:46 UTC)
-    - cron: "1,16,31,46 4-9 * * 1-5"
-    # Mon-Fri 3:31 PM IST (10:01 UTC)
-    - cron: "1 10 * * 1-5"
+    # Morning session starts ~8:50 AM IST (03:20 UTC), monitors 9:30 AM - 12:30 PM IST
+    - cron: "20 3 * * 1-5"
+    # Afternoon session starts ~12:10 PM IST (06:40 UTC), monitors 12:45 PM - 3:30 PM IST
+    - cron: "40 6 * * 1-5"
   workflow_dispatch:
     inputs:
       send_sample:
@@ -17,13 +17,14 @@ on:
 jobs:
   check-alerts:
     runs-on: ubuntu-latest
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
       - run: pip install yfinance pandas requests
-      - name: Run 15m RSI 60/40 & 8 SMA Check
+      - name: Run 15m RSI 60/40 & 8 SMA Monitor
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
