@@ -221,12 +221,6 @@ def run_live_session() -> None:
     label, slots = build_session_slots(now_ist)
     print(f"Starting {label} at {now_ist.strftime('%I:%M:%S %p IST')}", flush=True)
 
-    if "Morning" in label:
-        try:
-            send_telegram(f"🔔 <b>NIFTY &amp; BANKNIFTY Alert Monitor Active</b>\n{label}")
-        except Exception as exc:
-            print(f"Startup ping failed: {exc}", flush=True)
-
     alerted_keys: set[tuple[str, str]] = set()
 
     for slot in slots:
