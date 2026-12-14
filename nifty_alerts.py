@@ -1,4 +1,5 @@
 import os
+import time
 from datetime import datetime, timedelta, timezone
 import pandas as pd
 import requests
@@ -6,7 +7,8 @@ import yfinance as yf
 
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
-IS_MANUAL_TEST = os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch"
+EVENT_NAME = os.getenv("GITHUB_EVENT_NAME", "")
+IS_MANUAL_TEST = EVENT_NAME == "workflow_dispatch"
 SEND_SAMPLE = os.getenv("SEND_SAMPLE", "").lower() == "true"
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -50,7 +52,7 @@ def get_atm_strike(price: float, step: int) -> int:
     return int(round(price / step) * step)
 
 
-def check_symbol(name: str, cfg: dict) -> tuple[list[str], str, dict]:
+def check_symbol(name: str, cfg: dict, today_only: bool = False) -> tuple[list[str], str, dict]:
     ticker = cfg["ticker"]
     step = cfg["step"]
 
@@ -67,24 +69,40 @@ def check_symbol(name: str, cfg: dict) -> tuple[list[str], str, dict]:
     else:
         df.index = df.index.tz_convert(IST)
 
-    # Drop the latest candle if it is still forming (< 14 mins old)
     now_ist = datetime.now(IST)
     if (now_ist - df.index[-1]) < timedelta(minutes=14):
         df = df.iloc[:-1]
+
+    if len(df) < 20:
+        return [], f"{name}: Insufficient candles", {}
 
     df["RSI"] = calc_rsi(df["Close"], 14)
     df["SMA8"] = df["Close"].rolling(8).mean()
 
     prev = df.iloc[-2]
     curr = df.iloc[-1]
-    candle_time = df.index[-1]
+    candle_time = df.index[-1].to_pydatetime()
     time_str = candle_time.strftime("%d %b %I:%M %p IST")
     zone = get_zone(candle_time)
 
-    alerts = []
     high, low, close = float(curr["High"]), float(curr["Low"]), float(curr["Close"])
     bar_size = max(high - low, 10.0)
     atm_strike = get_atm_strike(close, step)
+    summary = f"{name} ({time_str}): {close:.2f} | ATM {atm_strike} | RSI {curr['RSI']:.1f} | 8 SMA {curr['SMA8']:.2f}"
+    snap = {
+        "high": high,
+        "low": low,
+        "close": close,
+        "bar_size": bar_size,
+        "atm": atm_strike,
+        "time": time_str,
+        "candle_ts": candle_time,
+    }
+
+    if today_only and candle_time.date() != now_ist.date():
+        return [], f"{summary} [no candle from today yet]", snap
+
+    alerts = []
 
     # 1. Bullish Alert Bar (RSI crosses above 60) -> Watch ATM CE
     if prev["RSI"] <= 60 < curr["RSI"]:
@@ -124,18 +142,17 @@ def check_symbol(name: str, cfg: dict) -> tuple[list[str], str, dict]:
             f"Spot: {close:.2f} | 8 SMA: {curr['SMA8']:.2f} | ATM: {atm_strike}"
         )
 
-    summary = f"{name}: {close:.2f} | ATM {atm_strike} | RSI {curr['RSI']:.1f} | 8 SMA {curr['SMA8']:.2f}"
-    snap = {"high": high, "low": low, "close": close, "bar_size": bar_size, "atm": atm_strike, "time": time_str}
     return alerts, summary, snap
 
 
-def main() -> None:
+def run_manual_once() -> None:
     all_alerts = []
     summaries = []
     snaps = {}
 
     for name, cfg in SYMBOLS.items():
-        alerts, summary, snap = check_symbol(name, cfg)
+        alerts, summary, snap = check_symbol(name, cfg, today_only=False)
+        print(summary, flush=True)
         all_alerts.extend(alerts)
         summaries.append(summary)
         if snap:
@@ -172,12 +189,100 @@ def main() -> None:
 
     if all_alerts:
         send_telegram("\n\n".join(all_alerts))
-    elif IS_MANUAL_TEST:
+    else:
         send_telegram(
-            "✅ <b>NIFTY &amp; BANKNIFTY Alert Bot Updated!</b>\n"
-            "Now includes automatic ATM CE/PE strike suggestions.\n\n"
+            "✅ <b>NIFTY &amp; BANKNIFTY Live Session Monitor Ready!</b>\n"
+            "Will now check every exact 15m close (9:30 AM – 3:30 PM IST).\n\n"
             + "\n".join(summaries)
         )
+
+
+def build_session_slots(now_ist: datetime) -> tuple[str, list[datetime]]:
+    base = now_ist.replace(second=0, microsecond=0)
+    if now_ist.hour < 12 or (now_ist.hour == 12 and now_ist.minute < 35):
+        label = "Morning Session (9:30 AM – 12:30 PM IST)"
+        times = [
+            (9, 30), (9, 45), (10, 0), (10, 15), (10, 30), (10, 45),
+            (11, 0), (11, 15), (11, 30), (11, 45), (12, 0), (12, 15), (12, 30),
+        ]
+    else:
+        label = "Afternoon Session (12:45 PM – 3:30 PM IST)"
+        times = [
+            (12, 45), (13, 0), (13, 15), (13, 30), (13, 45),
+            (14, 0), (14, 15), (14, 30), (14, 45), (15, 0), (15, 15), (15, 30),
+        ]
+    # Check 45 seconds after each 15m close so Yahoo Finance publishes the closed bar
+    slots = [base.replace(hour=h, minute=m, second=45) for h, m in times]
+    return label, slots
+
+
+def run_live_session() -> None:
+    now_ist = datetime.now(IST)
+    label, slots = build_session_slots(now_ist)
+    print(f"Starting {label} at {now_ist.strftime('%I:%M:%S %p IST')}", flush=True)
+
+    if "Morning" in label:
+        try:
+            send_telegram(f"🔔 <b>NIFTY &amp; BANKNIFTY Alert Monitor Active</b>\n{label}")
+        except Exception as exc:
+            print(f"Startup ping failed: {exc}", flush=True)
+
+    alerted_keys: set[tuple[str, str]] = set()
+
+    for slot in slots:
+        now_ist = datetime.now(IST)
+        # Skip slots that are already more than 10 minutes in the past
+        if (now_ist - slot) > timedelta(minutes=10):
+            continue
+
+        wait_sec = (slot - now_ist).total_seconds()
+        if wait_sec > 0:
+            print(f"Sleeping {int(wait_sec)}s until {slot.strftime('%I:%M:%S %p IST')}...", flush=True)
+            time.sleep(wait_sec)
+
+        expected_candle_open = (slot - timedelta(minutes=15)).replace(second=0, microsecond=0)
+        print(f"\n--- Checking candle closed at {slot.strftime('%I:%M %p IST')} ---", flush=True)
+
+        # Retry up to 2 times (30s apart) if Yahoo Finance lags by a few seconds
+        for attempt in range(3):
+            batch_alerts = []
+            all_fresh = True
+            for name, cfg in SYMBOLS.items():
+                try:
+                    alerts, summary, snap = check_symbol(name, cfg, today_only=True)
+                    print(f"[Try {attempt + 1}] {summary}", flush=True)
+                    candle_ts = snap.get("candle_ts")
+                    if not candle_ts or candle_ts < expected_candle_open:
+                        all_fresh = False
+                        continue
+                    key = (name, candle_ts.isoformat())
+                    if key not in alerted_keys:
+                        alerted_keys.add(key)
+                        batch_alerts.extend(alerts)
+                except Exception as exc:
+                    print(f"Error checking {name}: {exc}", flush=True)
+                    all_fresh = False
+
+            if batch_alerts:
+                try:
+                    send_telegram("\n\n".join(batch_alerts))
+                    print(f"Sent {len(batch_alerts)} alert(s) to Telegram.", flush=True)
+                except Exception as exc:
+                    print(f"Failed sending Telegram alert: {exc}", flush=True)
+
+            if all_fresh:
+                break
+            if attempt < 2:
+                time.sleep(30)
+
+    print(f"Finished {label}.", flush=True)
+
+
+def main() -> None:
+    if IS_MANUAL_TEST or SEND_SAMPLE:
+        run_manual_once()
+    else:
+        run_live_session()
 
 
 if __name__ == "__main__":
